@@ -198,7 +198,7 @@ zathura           # Visor de documentos minimalista con teclas tipo vim (j/k par
     btop              # Monitor de recursos moderno en la terminal (on-click del módulo de CPU en Waybar).
     htop              # Monitor de procesos clásico en la terminal (on-click del módulo de memoria en Waybar).
     jq                # Procesador de JSON en la terminal; kb_layout.sh lo usa para leer la salida de 'hyprctl -j'.
-    zram-generator    # Levanta /dev/zram0 como swap comprimido al arrancar y lee /etc/systemd/zram-generator.conf (que instala la sección 15). Sin este paquete el zram no existe y el swapfile del SSD es la única salida cuando la RAM se llena.
+    zram-generator    # Kept installed but INACTIVE: etc/systemd/zram-generator.conf has no [zramN] section, so no zram device is created. Compressed swap is zswap now (scripts/apply-zswap.sh, section 15); the package stays so that 'apply-zswap.sh rollback' can bring zram back without installing anything.
     inotify-tools     # Provee 'inotifywait'; auto-reload.sh lo usa para recargar Waybar al guardar cambios en su config.
     psmisc            # Provee 'killall'; bin_configs/waybar-reload lo usa para reiniciar la barra (SIGUSR2 crashea en waybar 0.15, ver ese script).
     neovim            # Editor de texto; su configuración se enlaza desde config_files/dotconfig/nvim en la sección 9.
@@ -865,51 +865,45 @@ else
     echo "       Reintenta luego con: sudo mkinitcpio -P"
 fi
 
-# --- Memoria: zram y tuning del VM -------------------------------------------
-# Los dos atacan el MISMO sintoma que se vio en carne propia: tras 7 dias de uptime el
-# zram de 4G estaba lleno (100%), el swapfile del SSD ya tenia 2.2G y el contador
-# pswpout iba por 22 millones de paginas. La presion de memoria marcaba 'full' > 0, o
-# sea que TODAS las tareas se trababan a la vez esperando una pagina -- eso es el mouse
-# que se congela a tirones.
+# --- Memory: zswap, swapfiles and VM tuning ----------------------------------
+# History: this section used to install a zram device in front of the SSD swapfile. That
+# layout filled zram with the oldest pages and sent the live working set to the SSD (on
+# 2026-12-28, 50-78% of swap-ins were coming from the disk). It was replaced by zswap,
+# which keeps its pool LRU-ordered and writes only the cold tail to disk. The measurements
+# are in etc/systemd/zram-generator.conf.
 #
-# Se COPIAN y no se enlazan, por el mismo motivo que power-profile-sync: los lee root en
-# el arranque, antes de que /home este montado (acá es el subvolumen @home de btrfs).
-echo "-> Instalando la config de zram y el tuning de memoria..."
-
-# zram-generator lee esto al arrancar (lo levanta su unit). El tamano pasa de 4G a
-# min(ram/2) para que el zram se banque el working set comprimido antes de que el kernel
-# tenga que ir al swapfile.
-sudo install -Dm644 "$HOME/config_files/etc/systemd/zram-generator.conf" \
-    /etc/systemd/zram-generator.conf
-
-# swappiness y vfs_cache_pressure. Un drop-in en /etc/sysctl.d lo lee systemd-sysctl en
-# cada boot, y 'sysctl --system' lo aplica al toque sin reiniciar.
-sudo install -Dm644 "$HOME/config_files/etc/sysctl.d/90-vm-memory.conf" \
-    /etc/sysctl.d/90-vm-memory.conf
-
-# En este equipo aparecieron DOS archivos pisandose: un /etc/sysctl.d/99-swappiness.conf
-# hecho a mano (13 ago, fuera del repo) con 'vm.swappiness=10'. Como 99- se lee DESPUES de
-# 90-, ganaba el y el valor del repo nunca se aplicaba (se veia 'sysctl -n vm.swappiness'
-# devolviendo 10). El repo es ahora la unica fuente; se saca el suelto.
+# All the steps live in scripts/apply-zswap.sh so that an already-installed machine can
+# run the same thing without rerunning this installer:
+#   - creates /swap/swapfile2 (16G) and adds it to /etc/fstab
+#   - installs the section-less zram-generator.conf (no zram device)
+#   - removes 'zswap.enabled=0' from /etc/kernel/cmdline, installs /etc/cmdline.d/zswap.conf
+#   - installs /etc/sysctl.d/90-vm-memory.conf and reloads sysctl
+#   - rebuilds the UKI if the cmdline changed (a second rebuild after the one above; it
+#     is skipped when the running kernel already has the flag)
 #
-# Se mueve a un .bak en vez de borrarlo, que es la misma politica que el resto de este
-# script con los archivos que reemplaza.
+# The files are COPIED, not linked, for the same reason as power-profile-sync: root reads
+# them at boot, before /home (the btrfs @home subvolume) is mounted.
+#
+# The error is tolerated on purpose: the script stops if /swap is not on btrfs or the
+# disk is short on space, and with set -e that would abort an otherwise finished install.
+echo "-> Setting up zswap, the swapfiles and the VM tuning..."
+if bash "$HOME/config_files/scripts/apply-zswap.sh" apply; then
+    echo "-> Memory setup done. It takes effect on the next boot."
+else
+    echo "WARNING: scripts/apply-zswap.sh failed; the swap layout was left as it was."
+    echo "         Retry later with: bash ~/config_files/scripts/apply-zswap.sh"
+fi
+
+# A hand-made /etc/sysctl.d/99-swappiness.conf (vm.swappiness=10) once shadowed the repo
+# value, because 99- is read after 90-. The repo is the only source now; a stray copy is
+# moved aside rather than deleted, the same policy as every other file this script
+# replaces.
 if [ -f /etc/sysctl.d/99-swappiness.conf ]; then
     sudo mv /etc/sysctl.d/99-swappiness.conf \
         "/etc/sysctl.d/99-swappiness.conf.bak.$(date +%Y%m%d%H%M%S)"
-    echo "-> /etc/sysctl.d/99-swappiness.conf suelto apartado (lo pisaba el del repo)."
+    sudo sysctl --system > /dev/null 2>&1 || true
+    echo "-> stray /etc/sysctl.d/99-swappiness.conf moved aside (it overrode the repo value)."
 fi
-
-if sudo sysctl --system > /dev/null 2>&1; then
-    echo "-> VM tuning aplicado."
-else
-    echo "AVISO: 'sysctl --system' falló; los valores se aplican en el próximo boot."
-fi
-
-# El zram nuevo (el tamano) recien vale tras el reboot, porque el device ya esta creado.
-# La prioridad y el algoritmo no cambian en caliente sin rehacer el swap; mejor avisarlo
-# que hacer un swapoff/on silencioso que puede tardar minutos con el swap lleno.
-echo "   NOTA: el nuevo tamano de zram aplica al reiniciar (el device ya está creado)."
 
 # --- Monitoreo de la GPU -----------------------------------------------------
 # 'gpumemwatch' ya quedó enlazado en /usr/local/bin por la sección 9 (vive en
