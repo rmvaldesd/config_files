@@ -874,7 +874,9 @@ fi
 #
 # All the steps live in scripts/apply-zswap.sh so that an already-installed machine can
 # run the same thing without rerunning this installer:
-#   - creates /swap/swapfile2 (16G) and adds it to /etc/fstab
+#   - makes the swapfiles add up to 1.5x RAM (max 32G), in /etc/fstab: on a fresh machine one
+#     /swap/swapfile of the full size (creating /swap if needed); on a machine that
+#     already has a smaller one, a /swap/swapfile2 with the difference
 #   - installs the section-less zram-generator.conf (no zram device)
 #   - removes 'zswap.enabled=0' from /etc/kernel/cmdline, installs /etc/cmdline.d/zswap.conf
 #   - installs /etc/sysctl.d/90-vm-memory.conf and reloads sysctl
@@ -884,8 +886,10 @@ fi
 # The files are COPIED, not linked, for the same reason as power-profile-sync: root reads
 # them at boot, before /home (the btrfs @home subvolume) is mounted.
 #
-# The error is tolerated on purpose: the script stops if /swap is not on btrfs or the
-# disk is short on space, and with set -e that would abort an otherwise finished install.
+# Nothing here is specific to this laptop: sizes are derived from the RAM the script
+# finds, so the same call reproduces the layout on any other machine.
+#
+# The error is tolerated on purpose: the script stops if the disk is short on space, and with set -e that would abort an otherwise finished install.
 echo "-> Setting up zswap, the swapfiles and the VM tuning..."
 if bash "$HOME/config_files/scripts/apply-zswap.sh" apply; then
     echo "-> Memory setup done. It takes effect on the next boot."
