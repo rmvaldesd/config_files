@@ -13,6 +13,7 @@
 # WHAT 'apply' DOES:
 #   1. Creates /swap/swapfile2 (16G) and enables it now and in /etc/fstab. zswap pages
 #      still reserve a swapfile slot, so the 8G file alone is too small.
+#      Also orders its swap unit after the first swapfile's, or it fails at boot.
 #   2. Installs the section-less zram-generator.conf, so no zram device exists next boot.
 #   3. Removes 'zswap.enabled=0' from /etc/kernel/cmdline and installs
 #      /etc/cmdline.d/zswap.conf.
@@ -36,6 +37,7 @@ REPO="$HOME/config_files"
 SWAPFILE="/swap/swapfile2"
 SWAPFILE_SIZE_G=16
 SWAP_PRIORITY=5
+SWAP_UNIT="swap-swapfile2.swap"   # systemd's name for $SWAPFILE, generated from fstab
 KERNEL_CMDLINE="/etc/kernel/cmdline"
 STAMP="$(date +%Y%m%d%H%M%S)"
 
@@ -53,10 +55,13 @@ install_if_changed() {
     if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
         return 1
     fi
+    # Explicit failure checks: this function is called from 'if' conditions, where
+    # 'set -e' is suspended, so a failed sudo would otherwise fall through and report
+    # an install that never happened.
     if [ -f "$dst" ]; then
-        sudo cp -p "$dst" "$dst.bak.$STAMP"
+        sudo cp -p "$dst" "$dst.bak.$STAMP" || { echo "ERROR: could not back up $dst"; exit 1; }
     fi
-    sudo install -Dm644 "$src" "$dst"
+    sudo install -Dm644 "$src" "$dst" || { echo "ERROR: could not install $dst"; exit 1; }
     echo "-> installed $dst"
     return 0
 }
@@ -125,6 +130,14 @@ do_verify() {
         ok=1
     fi
 
+    if cmp -s "$REPO/etc/systemd/system/$SWAP_UNIT.d/10-after-swapfile.conf" \
+        "/etc/systemd/system/$SWAP_UNIT.d/10-after-swapfile.conf"; then
+        echo "  ok    $SWAP_UNIT is ordered after the first swapfile"
+    else
+        echo "  FAIL  the ordering drop-in for $SWAP_UNIT is missing (it will fail at boot)"
+        ok=1
+    fi
+
     echo "== current state"
     cat /proc/swaps
     grep -iE '^(Zswap|Zswapped|SwapTotal|SwapFree)' /proc/meminfo
@@ -172,6 +185,14 @@ do_apply() {
         echo "-> added $SWAPFILE to /etc/fstab"
     fi
 
+    # Two swapfiles on one btrfs filesystem race at boot (btrfs activates one at a time
+    # and systemd starts both swap units in parallel); the loser fails with EBUSY. The
+    # drop-in orders the second after the first. Details in the file itself.
+    if install_if_changed "etc/systemd/system/$SWAP_UNIT.d/10-after-swapfile.conf" \
+        "/etc/systemd/system/$SWAP_UNIT.d/10-after-swapfile.conf"; then
+        sudo systemctl daemon-reload
+    fi
+
     if swapfile_active "$SWAPFILE"; then
         echo "-> $SWAPFILE already active."
     else
@@ -210,7 +231,8 @@ do_apply() {
         echo "    bash $REPO/scripts/apply-zswap.sh verify"
     else
         echo
-        echo "Already applied and active; nothing to do."
+        echo "zswap is already active; no reboot needed. Check with:"
+        echo "    bash $REPO/scripts/apply-zswap.sh verify"
     fi
 }
 
