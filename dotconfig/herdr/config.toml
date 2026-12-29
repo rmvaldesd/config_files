@@ -2,3 +2,23 @@ onboarding = false
 
 [keys]
 prefix = "ctrl+a"
+
+# prefix+a: agent picker. herdr has a navigate mode for workspaces (prefix+w)
+# but not for agents, so this popup fills the gap: arrows move, Enter focuses
+# the agent, Esc cancels, typing filters.
+[[keys.command]]
+key = "prefix+a"
+type = "popup"
+command = "$HOME/.config/herdr/agent-picker.sh"
+description = "agent picker"
+width = "92%"
+height = "85%"
+
+# prefix+t: tab picker for the current workspace, same keys as the agent picker.
+[[keys.command]]
+key = "prefix+t"
+type = "popup"
+command = "$HOME/.config/herdr/tab-picker.sh"
+description = "tab picker"
+width = "92%"
+height = "85%"
