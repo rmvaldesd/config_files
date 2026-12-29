@@ -40,6 +40,82 @@ if [ "${#conflictivos[@]}" -gt 0 ]; then
     exit 1
 fi
 
+# --- iGPU driver: the one question this script asks ---------------------------------
+# Recent Intel iGPUs are claimed by two kernel drivers, xe (newer) and i915 (older), and
+# which one behaves better depends on the exact model, so it cannot be decided here once
+# for every machine. It is asked NOW, with the prechecks, so the rest of the run stays
+# unattended; section 15 applies the answer with scripts/apply-igpu-driver.sh.
+#
+# The question only appears when it is a real choice: an Intel GPU that BOTH modules
+# list. On anything else (AMD, an older Intel that only i915 supports) nothing is asked
+# and nothing is pinned. Blocking i915 on a GPU xe cannot drive would leave the machine
+# without graphics.
+#
+# Default answer: xe, the newer one. The exception is a machine that already has a driver
+# pinned from an earlier run: there the default is to keep it, so rerunning the installer
+# and pressing Enter never flips a driver that was chosen on purpose.
+#
+# To skip the question (a scripted run): IGPU_DRIVER=xe|i915|default bash archdesktopinstall.sh
+# With no terminal to ask on, the default is used.
+#
+# The detection is repeated here instead of calling the script because on a fresh machine
+# the repo is not cloned yet (that is section 8). modules.alias is read from disk rather
+# than through modinfo: after a kernel upgrade without a reboot the running kernel's
+# module directory is gone and modinfo finds nothing.
+igpu_driver=""     # xe | i915 | default; empty = no choice on this hardware, leave it alone
+igpu_id=""
+igpu_en_uso=""
+for dispositivo in /sys/bus/pci/devices/*; do
+    [ "$(cat "$dispositivo/vendor" 2>/dev/null)" = "0x8086" ] || continue
+    case "$(cat "$dispositivo/class" 2>/dev/null)" in
+        0x03*)
+            igpu_id="$(cut -c3- "$dispositivo/device")"
+            igpu_en_uso="$(basename "$(readlink "$dispositivo/driver" 2>/dev/null)")"
+            break
+            ;;
+    esac
+done
+if [ -n "$igpu_id" ]; then
+    igpu_soportan="$(grep -hi "^alias pci:v00008086d0000${igpu_id}sv" /usr/lib/modules/*/modules.alias 2>/dev/null \
+        | awk '{print $NF}' | sort -u | tr '\n' ' ')"
+    if [[ " $igpu_soportan " == *" xe "* && " $igpu_soportan " == *" i915 "* ]]; then
+        igpu_fijado=""
+        case "$(grep -s -- '^[^#]' /etc/cmdline.d/xe-graphics.conf || true)" in
+            *"xe.force_probe=!$igpu_id"*)   igpu_fijado="i915" ;;
+            *"i915.force_probe=!$igpu_id"*) igpu_fijado="xe" ;;
+        esac
+        igpu_default="${igpu_fijado:-xe}"
+
+        if [ -n "${IGPU_DRIVER:-}" ]; then
+            case "$IGPU_DRIVER" in
+                xe|i915|default) igpu_driver="$IGPU_DRIVER" ;;
+                *)
+                    echo "ERROR: IGPU_DRIVER='$IGPU_DRIVER' is not valid. Use xe, i915 or default."
+                    exit 1
+                    ;;
+            esac
+        elif [ -t 0 ]; then
+            echo
+            echo "The Intel GPU (8086:$igpu_id) can run on two kernel drivers."
+            echo "In use now: ${igpu_en_uso:-none}.  Pinned: ${igpu_fijado:-nothing}."
+            echo "  xe       the newer driver"
+            echo "  i915     the older driver"
+            echo "  default  pin neither; the kernel decides"
+            while true; do
+                read -r -p "Driver [$igpu_default]: " igpu_driver
+                igpu_driver="${igpu_driver:-$igpu_default}"
+                case "$igpu_driver" in
+                    xe|i915|default) break ;;
+                    *) echo "Type xe, i915 or default." ;;
+                esac
+            done
+        else
+            igpu_driver="$igpu_default"
+        fi
+        echo "-> iGPU driver: $igpu_driver (applied in section 15)."
+    fi
+fi
+
 # El script está pensado para correr desatendido: pide la contraseña UNA vez acá y
 # después no vuelve a interrumpir.
 #
@@ -177,9 +253,9 @@ paquetes_utilidades=(
     # quedan afuera a propósito; si algún día aparece uno: 'pacman -Si xarchiver' lista en
     # "Optional Deps" qué paquete instalar para cada uno.
     imv               # Visor de imágenes nativo de Wayland, controlado por teclado (n/p para navegar, +/- zoom, q para salir). Es el habitual en setups de Hyprland/sway por ser mínimo. Queda como predeterminado para imágenes sin pasos extra: las asociaciones vienen dentro del mimeapps.list que enlaza la sección 9.
-zathura           # Visor de documentos minimalista con teclas tipo vim (j/k para desplazar, / para buscar, q para salir). Queda como alternativa en "Abrir con" para PDF vía mimeapps.list; el abridor por defecto es evince.
-     zathura-pdf-poppler # OBLIGATORIO: zathura por sí solo NO abre ningún archivo, necesita un plugin de backend. Se elige poppler sobre mupdf porque este último arrastra tesseract con sus datos de OCR, innecesario para leer PDFs.
-     evince            # Lector de PDF con interfaz gráfica (paneles, miniaturas, búsqueda, anotaciones de texto). Queda como predeterminado para PDF vía mimeapps.list, reemplazando a zathura; su .desktop es org.gnome.Evince.desktop.
+    zathura           # Visor de documentos minimalista con teclas tipo vim (j/k para desplazar, / para buscar, q para salir). Queda como alternativa en "Abrir con" para PDF vía mimeapps.list; el abridor por defecto es evince.
+    zathura-pdf-poppler # OBLIGATORIO: zathura por sí solo NO abre ningún archivo, necesita un plugin de backend. Se elige poppler sobre mupdf porque este último arrastra tesseract con sus datos de OCR, innecesario para leer PDFs.
+    evince            # Lector de PDF con interfaz gráfica (paneles, miniaturas, búsqueda, anotaciones de texto). Queda como predeterminado para PDF vía mimeapps.list, reemplazando a zathura; su .desktop es org.gnome.Evince.desktop.
     mpv               # Reproductor de video y audio, nativo de Wayland y controlado por teclado (espacio pausa, flechas saltan, f pantalla completa, q sale). Queda asociado a los formatos de video vía mimeapps.list, y su config (dotconfig/mpv/mpv.conf, enlazada en la sección 9) le prende el perfil de calidad y la decodificación por hardware, que mpv trae apagada de fábrica. Si alguna vez querés una interfaz gráfica, celluloid y haruna son frontends sobre este mismo motor.
     libreoffice-fresh # Suite ofimática. La variante 'fresh' trae las versiones nuevas; 'libreoffice-still' es la conservadora, si preferís estabilidad sobre funciones. No se instala el paquete de idioma (libreoffice-fresh-es) porque el locale de este equipo es en_US.
     gimp              # Editor de imágenes. NO se asocia a los tipos de imagen a propósito: esos abren con imv, que es el visor; solo .xcf (image/x-xcf) abre directo en GIMP, porque ningún visor lo lee. Para el resto, GIMP queda en el menú "Abrir con" de Thunar.
@@ -772,7 +848,12 @@ yay -S --needed --noconfirm "${paquetes_aur[@]}" || \
 # explícita para no depender de los presets de cada paquete. El guard cubre el caso de que
 # la instalación AUR de arriba haya fallado: sin binario no hay nada que habilitar.
 if command -v voxtype &>/dev/null; then
-    systemctl --user enable --now voxtype.service
+    # Every step below is tolerated, like the rest of this section: they need the user's
+    # systemd session and the network (the large model is a ~1.6G download), and a failure
+    # here used to abort the installer before Claude Code, gopls, the iGPU pin and the
+    # memory setup had run.
+    systemctl --user enable --now voxtype.service || \
+        echo "WARN: could not enable voxtype.service now. Retry after login: systemctl --user enable --now voxtype.service"
 
     # Whisper models. The config is versioned in dotconfig/voxtype (linked in section 9)
     # and uses two: 'base' for everyday dictation (small, multilingual, kept loaded) and
@@ -780,8 +861,10 @@ if command -v voxtype &>/dev/null; then
     # this build ignores a per-run --model). 'setup --download' is idempotent, so it only
     # fetches what is missing. There is NO config edit here on purpose: the model is
     # already 'base' in the repo, and a sed would rewrite the repo through the symlink.
-    voxtype setup --download --model base --no-post-install
-    voxtype setup --download --model large-v3-turbo --no-post-install
+    for modelo in base large-v3-turbo; do
+        voxtype setup --download --model "$modelo" --no-post-install || \
+            echo "WARN: could not download the '$modelo' model. Retry with: voxtype setup --download --model $modelo --no-post-install"
+    done
 
     # Quickshell OSD tree (meeting panel + engine picker). NOT versioned: voxtype copies
     # these QML files from /usr/share/voxtype/quickshell into the user's data dir, so a
@@ -789,7 +872,7 @@ if command -v voxtype &>/dev/null; then
     voxtype setup quickshell || \
         echo "WARN: could not install the Quickshell OSD tree; the meeting panel may not open."
 
-    systemctl --user restart voxtype.service
+    systemctl --user restart voxtype.service || true
 fi
 
 # ==========================================
@@ -798,10 +881,12 @@ fi
 # Instalador oficial de Anthropic; deja el binario en ~/.local/bin/claude (ya incluido en el PATH del zshrc).
 # No viene de pacman ni de AUR, por eso va aparte y al final. curl ya se instaló en la sección 1.
 # El error se tolera (igual que con AUR) para que un fallo de red aquí no aborte la instalación completa.
+# The subshell with pipefail matters: without it the pipeline's status is bash's, and bash
+# given an empty script (curl failed) exits 0, so a network failure was reported as installed.
 echo "-> Instalando Claude Code..."
 if command -v claude &>/dev/null; then
     echo "-> Claude Code ya está instalado; se omite."
-elif curl -fsSL https://claude.ai/install.sh | bash; then
+elif ( set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash ); then
     echo "-> Claude Code instalado. Ejecuta 'claude' tras reiniciar la shell para iniciar sesión."
 else
     echo "AVISO: falló la instalación de Claude Code. Reintenta luego con: curl -fsSL https://claude.ai/install.sh | bash"
@@ -832,37 +917,34 @@ else
 fi
 
 # ==========================================
-# 15. DRIVER DE LA iGPU, MONITOREO Y FIRMWARE
+# 15. DRIVER DE LA iGPU, MEMORIA (ZSWAP), MONITOREO Y FIRMWARE
 # ==========================================
 # Va al final porque el archivo de cmdline viene del repo clonado en la sección 8, y
 # porque 'gpumemwatch' necesita el symlink que crea la sección 9.
-echo "-> Fijando el driver de la iGPU y el monitoreo de GPU..."
+echo "-> Configurando el driver de la iGPU, la memoria y el monitoreo de GPU..."
 
-# --- Driver de la iGPU -------------------------------------------------------
-# Se COPIA y no se enlaza, por el mismo motivo que power-profile-sync en la sección 10:
-# esto lo lee mkinitcpio corriendo como root al generar la UKI, y no debe depender de
-# que /home (subvolumen btrfs @home) esté montado ni vivir en una ruta escribible por
-# el usuario. Consecuencia: si editás el archivo en el repo, hay que volver a correr
-# esta sección para que el sistema lo tome.
+# --- iGPU driver -------------------------------------------------------------
+# Applies the answer given at the start of this script (see "iGPU driver: the one
+# question this script asks", near the top). The work is in scripts/apply-igpu-driver.sh
+# so the driver can be switched later without rerunning the installer:
+#   bash ~/config_files/scripts/apply-igpu-driver.sh status|ask|xe|i915|default
 #
-# El archivo trae la explicación completa adentro, incluido el detalle de que para
-# volver a i915 hay que INVERTIR las banderas y no borrarlo.
-sudo install -Dm644 "$HOME/config_files/etc/cmdline.d/xe-graphics.conf" \
-    /etc/cmdline.d/xe-graphics.conf
-
-# La UKI lleva el cmdline embebido, así que el archivo de arriba no tiene ningún efecto
-# hasta regenerarla. Sin esto el driver recién queda fijado tras la próxima actualización
-# de kernel, que es justo el tipo de sorpresa diferida que conviene evitar.
+# The script writes /etc/cmdline.d/xe-graphics.conf from the template in the repo plus a
+# flags line for this machine's device ID. It is a COPY and not a link, for the same
+# reason as power-profile-sync in section 10: mkinitcpio reads it as root while building
+# the UKI, and it must not depend on /home being mounted or live in a user-writable path.
 #
-# El error se tolera a propósito: 'mkinitcpio -P' puede fallar por /boot con poco espacio
-# o por un preset ajeno, y con set -e eso abortaría una instalación ya completa. El
-# sistema arranca igual con la UKI vieja; sólo no queda fijado el driver.
-echo "-> Regenerando la UKI para embeber el cmdline nuevo..."
-if sudo mkinitcpio -P; then
-    echo "-> UKI regenerada. El driver queda fijado en el próximo boot."
+# APPLY_IGPU_SKIP_UKI=1 leaves the rebuild to the single 'mkinitcpio -P' further down.
+# The error is tolerated: a failure here must not abort an otherwise finished install.
+if [ -n "$igpu_driver" ]; then
+    if APPLY_IGPU_SKIP_UKI=1 bash "$HOME/config_files/scripts/apply-igpu-driver.sh" "$igpu_driver"; then
+        echo "-> iGPU driver setting written. It takes effect on the next boot."
+    else
+        echo "WARNING: scripts/apply-igpu-driver.sh failed; the iGPU driver was left as it was."
+        echo "         Retry later with: bash ~/config_files/scripts/apply-igpu-driver.sh $igpu_driver"
+    fi
 else
-    echo "AVISO: falló 'mkinitcpio -P'. El sistema arranca con la UKI anterior."
-    echo "       Reintenta luego con: sudo mkinitcpio -P"
+    echo "-> No Intel GPU with a choice of driver here; the kernel default is left alone."
 fi
 
 # --- Memory: zswap, swapfiles and VM tuning ----------------------------------
@@ -880,8 +962,9 @@ fi
 #   - installs the section-less zram-generator.conf (no zram device)
 #   - removes 'zswap.enabled=0' from /etc/kernel/cmdline, installs /etc/cmdline.d/zswap.conf
 #   - installs /etc/sysctl.d/90-vm-memory.conf and reloads sysctl
-#   - rebuilds the UKI if the cmdline changed (a second rebuild after the one above; it
-#     is skipped when the running kernel already has the flag)
+#   - does NOT rebuild the UKI when called from here: APPLY_ZSWAP_SKIP_UKI=1 leaves that
+#     to the single 'mkinitcpio -P' right below, which embeds this change and the iGPU
+#     one together. (Run standalone, the script rebuilds it itself.)
 #
 # The files are COPIED, not linked, for the same reason as power-profile-sync: root reads
 # them at boot, before /home (the btrfs @home subvolume) is mounted.
@@ -889,9 +972,10 @@ fi
 # Nothing here is specific to this laptop: sizes are derived from the RAM the script
 # finds, so the same call reproduces the layout on any other machine.
 #
-# The error is tolerated on purpose: the script stops if the disk is short on space, and with set -e that would abort an otherwise finished install.
+# The error is tolerated on purpose: the script stops if the disk is short on space, and
+# with set -e that would abort an otherwise finished install.
 echo "-> Setting up zswap, the swapfiles and the VM tuning..."
-if bash "$HOME/config_files/scripts/apply-zswap.sh" apply; then
+if APPLY_ZSWAP_SKIP_UKI=1 bash "$HOME/config_files/scripts/apply-zswap.sh" apply; then
     echo "-> Memory setup done. It takes effect on the next boot."
 else
     echo "WARNING: scripts/apply-zswap.sh failed; the swap layout was left as it was."
@@ -907,6 +991,24 @@ if [ -f /etc/sysctl.d/99-swappiness.conf ]; then
         "/etc/sysctl.d/99-swappiness.conf.bak.$(date +%Y%m%d%H%M%S)"
     sudo sysctl --system > /dev/null 2>&1 || true
     echo "-> stray /etc/sysctl.d/99-swappiness.conf moved aside (it overrode the repo value)."
+fi
+
+# --- UKI -----------------------------------------------------------------------
+# One rebuild for both cmdline changes above (the iGPU pin and zswap).
+#
+# La UKI lleva el cmdline embebido, así que el archivo de arriba no tiene ningún efecto
+# hasta regenerarla. Sin esto el driver recién queda fijado tras la próxima actualización
+# de kernel, que es justo el tipo de sorpresa diferida que conviene evitar.
+#
+# El error se tolera a propósito: 'mkinitcpio -P' puede fallar por /boot con poco espacio
+# o por un preset ajeno, y con set -e eso abortaría una instalación ya completa. El
+# sistema arranca igual con la UKI vieja; sólo no quedan aplicados el driver ni zswap.
+echo "-> Regenerando la UKI para embeber el cmdline nuevo..."
+if sudo mkinitcpio -P; then
+    echo "-> UKI regenerada. El driver de la iGPU y zswap quedan aplicados en el próximo boot."
+else
+    echo "AVISO: falló 'mkinitcpio -P'. El sistema arranca con la UKI anterior."
+    echo "       Reintenta luego con: sudo mkinitcpio -P"
 fi
 
 # --- Monitoreo de la GPU -----------------------------------------------------
@@ -993,8 +1095,10 @@ exit 0
 #                 GUÍA DE CONFIGURACIÓN POST-INSTALACIÓN
 # ==============================================================================
 #
-# Esta sección contiene apuntes clave para construir tus archivos de configuración
-# dentro de '~/.config/'. Te servirá de mapa para entender cómo interactúan los paquetes.
+# Notes on how the pieces this script installs fit together. Nothing here has to be
+# built by hand: the configuration is versioned under ~/config_files/dotconfig and
+# section 9 links it into ~/.config. This is a map of where each thing lives and what
+# to edit when you want to change it.
 #
 # ------------------------------------------------------------------------------
 # 1. ATAJOS MULTIMEDIA (ya configurados en dotconfig/hypr/hyprland.lua)
@@ -1011,50 +1115,75 @@ exit 0
 #   grim -g "$(slurp)" - | wl-copy      # región directa al portapapeles
 #
 # ------------------------------------------------------------------------------
-# 3. AUTOSTART (ya configurado en hyprland.lua)
+# 3. AUTOSTART (already configured in dotconfig/hypr/hyprland.lua)
 # ------------------------------------------------------------------------------
-# El bloque hl.on("hyprland.start") ya lanza: ghostty, hyprpaper, waybar, auto-reload.sh,
-# hypridle, mako, el agente polkit-gnome y el watcher de cliphist.
-# Si agregas un demonio nuevo al entorno, recuerda sumarlo ahí.
+# The hl.on("hyprland.start") block starts, in this order: the voxtype dictation daemon
+# (after importing the session environment into systemd), the GTK dark-theme settings,
+# the terminal, hyprpaper, ~/.config/waybar/auto-reload.sh, hypridle, mako, the Quickshell
+# visors ('qs -n -c visors -d'), the polkit-gnome agent, the cliphist watcher and the
+# desktop keyring.
 #
-# ------------------------------------------------------------------------------
-# 4. LANZADOR DE APLICACIONES (~/.config/hypr/hyprland.conf y rofi)
-# ------------------------------------------------------------------------------
-# Para lanzar Rofi en modo Wayland con una combinación de teclas (ej: Super + Espacio):
+# Waybar has no line of its own on purpose: auto-reload.sh launches the bar AND watches
+# its config. Adding a separate 'waybar' would put two bars on screen.
 #
-#   bind = $mainMod, space, exec, rofi -show drun -show-icons
-#
-# Nota: La configuración visual de rofi se genera con el comando 'rofi -dump-config > ~/.config/rofi/config.rasi'
+# A new daemon goes in that block:   hl.exec_cmd("my-daemon")
 #
 # ------------------------------------------------------------------------------
-# 5. GESTIÓN DE INACTIVIDAD Y BLOQUEO (~/.config/hypr/hypridle.conf)
+# 4. APPLICATION LAUNCHER (dotconfig/hypr/hyprland.lua and dotconfig/rofi)
 # ------------------------------------------------------------------------------
-# Hypridle controla el tiempo. Un archivo básico en '~/.config/hypr/hypridle.conf' luce así:
+# The Hyprland config is Lua, not hyprland.conf: the old 'bind = $mainMod, space, exec, ...'
+# syntax does not apply. The launcher binds are already there:
 #
-#   listener {
-#       timeout = 300                                 # 5 minutos
-#       on-timeout = hyprlock                         # Comando para bloquear pantalla
-#   }
-#   listener {
-#       timeout = 600                                 # 10 minutos
-#       on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = "off" })'  # Apaga el monitor
-#       on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = "on" })'    # Lo enciende al mover el mouse
-#   }
+#   local launcher = "rofi -show drun -show-icons"
+#   local runner   = "rofi -show run"
+#   hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd(launcher))     -- SUPER + SPACE: apps
+#   hl.bind(secondMod .. " + Space", hl.dsp.exec_cmd(runner))     -- SUPER + SHIFT + SPACE: commands
 #
-# Con la config de Hyprland en lua, 'hyprctl dispatch dpms off' NO funciona (se
-# interpreta como codigo lua) y el campo se llama 'action', no 'state': con una clave
-# desconocida el dispatcher cae a TOGGLE y termina apagando en vez de encender. Las dos
-# fallas devuelven exit 0, asi que no avisan. Detalle completo en hypridle.conf.
+# The same family has SUPER + CONTROL + SPACE (find-file) and SUPER + ALT + SPACE
+# (recent-files). The full list of binds is in docs/hyprland/README.md (SUPER + A shows it).
+#
+# rofi's look is versioned too: dotconfig/rofi/config.rasi loads dark.rasi as its theme.
+# Section 9 links the directory into ~/.config/rofi, so there is nothing to generate with
+# 'rofi -dump-config'; edit those two files.
 #
 # ------------------------------------------------------------------------------
-# 6. ESTILEADO DE LA BARRA (~/.config/waybar/)
+# 5. IDLE AND LOCK (dotconfig/hypr/hypridle.conf and dotconfig/hypr/profiles)
 # ------------------------------------------------------------------------------
-# Waybar requiere dos archivos obligatorios en '~/.config/waybar/':
-#   - 'config': Define la estructura en JSON (módulos a la izquierda, centro y derecha).
-#   - 'style.css': Controla los colores, bordes y espaciados usando código CSS estándar.
+# hypridle.conf is already written and linked. Its timeouts are variables, and the values
+# come from a profile:
 #
-# Tip: Utiliza las fuentes 'otf-font-awesome' o 'ttf-jetbrains-mono-nerd' dentro de tu
-# archivo JSON para renderizar iconos nativos en módulos como batería (), wifi () o volumen ().
+#   $WARN     dim the screen (1 minute before locking)
+#   $LOCK     lock with hyprlock, through 'loginctl lock-session'
+#   $DPMS     turn the display off, always 30 s after $LOCK
+#   $SUSPEND  suspend, only when running on battery
+#
+#   profiles/office.conf   lock at 5 min, suspend at 10   (the default section 9 sets)
+#   profiles/home.conf     lock at 10 min, suspend at 15
+#   profiles/active.conf   symlink to the one in use; machine state, not versioned
+#
+# Switch with:  hypridle-profile home      /      hypridle-profile office
+# To change a time, edit the profile, not hypridle.conf.
+#
+# One trap if you add a listener that touches the display: with the Lua config,
+# 'hyprctl dispatch dpms off' does NOT work (it is parsed as Lua code). The form is
+#
+#   hyprctl dispatch 'hl.dsp.dpms({ action = "off" })'
+#
+# and the field is 'action', not 'state': an unknown key makes the dispatcher TOGGLE, so
+# it can turn the display off when you meant on. Both mistakes exit 0 and say nothing.
+# The full explanation is in hypridle.conf.
+#
+# ------------------------------------------------------------------------------
+# 6. THE BAR (dotconfig/waybar, linked into ~/.config/waybar)
+# ------------------------------------------------------------------------------
+# Already configured. The files that matter:
+#   config.jsonc     structure: which modules sit left, centre and right
+#   style.css        colours, borders and spacing, in plain CSS
+#   scripts/         the helpers behind the custom modules (swap, disk, keyboard layout, submap)
+#   auto-reload.sh   starts the bar and restarts it when one of the files above is saved
+#
+# Icons come from the fonts section 6 installs (Font Awesome, Symbols Nerd Font). If a
+# module shows an empty box instead of an icon, the font is what is missing.
 #
 # ------------------------------------------------------------------------------
 # 7. TEMAS OSCUROS Y ESTÉTICA GTK (lxappearance)
@@ -1089,13 +1218,17 @@ exit 0
 # por defecto. /etc/cmdline.d/xe-graphics.conf fija esa elección explícitamente para que
 # una actualización de kernel no la invierta en silencio.
 #
-# LA TRAMPA: para volver a i915 hay que INVERTIR las banderas del archivo, NO borrarlo.
-# Si lo borrás, xe sigue ganando por default y el cambio no hace nada:
+# The installer asks which one at the start (default: xe, or whatever is already pinned).
+# To see or change it afterwards, use the script rather than editing /etc by hand; it
+# writes the flags for this machine's device ID and rebuilds the UKI:
 #
-#   xe.force_probe=!7d45 i915.force_probe=7d45     # y después: sudo mkinitcpio -P
+#   bash ~/config_files/scripts/apply-igpu-driver.sh status
+#   bash ~/config_files/scripts/apply-igpu-driver.sh xe        # or: i915, default, ask
 #
-# Acordate de que la UKI lleva el cmdline embebido: sin 'mkinitcpio -P' editar el
-# archivo no tiene ningún efecto. Y verificá el resultado en vez de asumirlo:
+# LA TRAMPA, si alguna vez lo tocás a mano: para cambiar de driver hay que INVERTIR las
+# banderas del archivo, NO borrarlo. Borrarlo sólo quita la fijación y vuelve al default
+# del kernel. Y la UKI lleva el cmdline embebido: sin 'mkinitcpio -P' editar el archivo
+# no tiene ningún efecto. Verificá el resultado en vez de asumirlo:
 #
 #   cat /proc/cmdline
 #   lspci -nnk -s 00:02.0        # la línea "Kernel driver in use" es la que manda

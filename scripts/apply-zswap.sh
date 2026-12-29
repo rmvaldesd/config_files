@@ -351,7 +351,12 @@ do_apply() {
     # The test is the RUNNING cmdline, not "did a file change in this run": that way a run
     # that died at mkinitcpio is repaired by simply running the script again, and a run
     # after the reboot (when the flag is already live) rebuilds nothing.
-    if grep -Eq "$OLD_FLAG_RE" /proc/cmdline || ! grep -qw 'zswap.enabled=1' /proc/cmdline; then
+    if [ -n "${APPLY_ZSWAP_SKIP_UKI:-}" ]; then
+        # archdesktopinstall.sh sets this: it rebuilds the UKI once itself, right after
+        # this script, together with its other cmdline change.
+        echo
+        echo "-> UKI rebuild left to the caller (APPLY_ZSWAP_SKIP_UKI is set)."
+    elif grep -Eq "$OLD_FLAG_RE" /proc/cmdline || ! grep -qw 'zswap.enabled=1' /proc/cmdline; then
         rebuild_uki "zswap.enabled=1, and remove any zswap.enabled=0"
         echo
         echo "DONE. Nothing changes until you reboot. After the reboot, check with:"
