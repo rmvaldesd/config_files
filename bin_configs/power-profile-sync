@@ -1,7 +1,17 @@
 #!/bin/sh
 # Sincroniza el perfil de power-profiles-daemon con la fuente de alimentacion.
-#   AC conectado    -> performance
+#   AC conectado    -> balanced
 #   AC desconectado -> balanced
+#
+# AC used to select 'performance'. Measured on the T14 Gen 5 (Ultra 7 165U,
+# 2026-12-29, two rounds of 7z all-core plus a single-thread run):
+#   all-core      balanced 47.8k / 49.3k MIPS   performance 49.0k / 49.4k
+#   single-thread balanced 6.5k MIPS            performance 6.3k
+#   idle          balanced 50 C                 performance 56-64 C, fan faster
+# Under sustained load both hit the same thermal limit (82-84 C), so
+# 'performance' buys nothing here and costs heat and fan noise at idle. The
+# two branches are kept so a machine with real cooling headroom can use
+# 'performance' again (see the override file below).
 #
 # Lo ejecuta power-profile-sync.service, disparado por tres eventos:
 #   - regla udev 99-power-profile-switch.rules (enchufar/desenchufar)
@@ -15,8 +25,17 @@
 # En un equipo de escritorio sin bateria el glob no matchea nada y cae en el
 # else, dejando 'balanced': inofensivo.
 
+# Repo defaults. A machine that measures differently overrides them in
+# /etc/default/power-profile-sync (not in the repo, so it stays per machine):
+#   AC_PROFILE=performance
+#   BATTERY_PROFILE=power-saver
+# scripts/bench-power-profiles.sh gives the numbers to decide.
+AC_PROFILE=balanced
+BATTERY_PROFILE=balanced
+[ -r /etc/default/power-profile-sync ] && . /etc/default/power-profile-sync
+
 if grep -q '^1$' /sys/class/power_supply/A*/online 2>/dev/null; then
-    exec /usr/bin/powerprofilesctl set performance
+    exec /usr/bin/powerprofilesctl set "$AC_PROFILE"
 else
-    exec /usr/bin/powerprofilesctl set balanced
+    exec /usr/bin/powerprofilesctl set "$BATTERY_PROFILE"
 fi

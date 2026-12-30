@@ -1,0 +1,26 @@
+# earlyoom: kill one process before the machine locks up on memory.
+# Installed to /etc/default/earlyoom by scripts/apply-earlyoom.sh.
+#
+# Why earlyoom and not systemd-oomd: oomd kills a whole cgroup, and under
+# Hyprland everything started from a terminal (herdr, every agent, every test
+# run) shares session-c1.scope with the compositor. oomd would end the session.
+# earlyoom picks a single process.
+#
+# Why it is needed at all: the kernel OOM killer only fires once nothing can be
+# reclaimed, and with 24G of swap behind zswap that point comes after a long
+# stall. Parallel "go test -race" runs are what push this machine there.
+#
+# -m 10 -s 20   act when available RAM is under 10% AND free swap is under 20%
+#               (SIGTERM; SIGKILL at half of each). Normal heavy use peaked at
+#               about 14G of swap, so 20% free of 24G (over 19G used) leaves
+#               room above it. This threshold is a judgment, not a measurement:
+#               raise -s if the desktop stalls before earlyoom acts.
+# --prefer      Go test binaries (name ends in .test) go first: they are the
+#               usual culprit and cost nothing to rerun.
+# --avoid       never the compositor, terminal, multiplexer or session plumbing.
+# -r 3600       one status line an hour in the journal.
+#
+# No quotes or backslashes inside the value: systemd reads this file and splits
+# the variable on whitespace without interpreting shell quoting, so a quoted
+# regex would reach earlyoom with the quote characters in it.
+EARLYOOM_ARGS="-m 10 -s 20 -r 3600 --prefer [.]test$ --avoid ^(Hyprland|foot|herdr|ly-dm|sshd|systemd|dbus-broker|pipewire|wireplumber)$"

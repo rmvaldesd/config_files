@@ -993,6 +993,15 @@ if [ -f /etc/sysctl.d/99-swappiness.conf ]; then
     echo "-> stray /etc/sysctl.d/99-swappiness.conf moved aside (it overrode the repo value)."
 fi
 
+# earlyoom: kills one runaway process before the machine stalls on memory. The
+# reasoning and thresholds are in etc/default/earlyoom.
+if bash "$HOME/config_files/scripts/apply-earlyoom.sh" apply; then
+    echo "-> earlyoom installed and running."
+else
+    echo "WARNING: scripts/apply-earlyoom.sh failed; no out-of-memory guard is active."
+    echo "         Retry later with: bash ~/config_files/scripts/apply-earlyoom.sh"
+fi
+
 # --- UKI -----------------------------------------------------------------------
 # One rebuild for both cmdline changes above (the iGPU pin and zswap).
 #
@@ -1197,8 +1206,16 @@ exit 0
 # ------------------------------------------------------------------------------
 # 8. PERFILES DE ENERGÍA (ya configurados en la sección 10)
 # ------------------------------------------------------------------------------
-# El perfil cambia solo: 'performance' enchufado, 'balanced' en batería. Lo decide
-# /usr/local/bin/power-profile-sync leyendo /sys/class/power_supply/A*/online.
+# /usr/local/bin/power-profile-sync sets the profile from the charger state
+# (/sys/class/power_supply/A*/online). Both states use 'balanced' today: on the
+# T14 Gen 5 'performance' measured no faster and ran hotter at idle.
+#
+# On another machine, measure before deciding:
+#   bash ~/config_files/scripts/bench-power-profiles.sh
+# and, if 'performance' is clearly faster there, override it for that machine
+# only (the file is not in the repo):
+#   echo 'AC_PROFILE=performance' | sudo tee /etc/default/power-profile-sync
+#   sudo systemctl start power-profile-sync.service
 #
 # Para ver el estado y cambiarlo a mano:
 #   powerprofilesctl get / list / set balanced
@@ -1207,8 +1224,8 @@ exit 0
 # Un cambio manual (por ejemplo con el click en el módulo de Waybar) dura hasta el
 # próximo evento de cargador, boot o resume; ahí se resincroniza.
 #
-# Para cambiar qué perfil corresponde a cada estado, editá el if de
-# bin_configs/power-profile-sync y volvé a correr la sección 10.
+# To change the default for every machine, edit AC_PROFILE / BATTERY_PROFILE in
+# bin_configs/power-profile-sync and run section 10 again.
 #
 # ------------------------------------------------------------------------------
 # 9. DRIVER DE LA iGPU: i915 vs xe (configurado en la sección 15)
