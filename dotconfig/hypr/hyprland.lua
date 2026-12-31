@@ -251,6 +251,24 @@ hl.on("hyprland.start", function()
   hl.exec_cmd("qs -n -c visors -d")
   hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
   hl.exec_cmd("wl-paste --watch cliphist store")
+  -- Keyring del escritorio: provee org.freedesktop.secrets por D-Bus.
+  --
+  -- Sin esto, toda app que guarda credenciales falla al arrancar. Diagnosticado el
+  -- 2026-11-20 con Storage Explorer: intenta leer su password y aborta con
+  --   <ERRO> Unable to get password. service:Microsoft_StorageExplorer account:app
+  --          [Error: The name is not activatable]
+  -- 'The name is not activatable' es D-Bus diciendo que NADIE atiende el bus de secretos:
+  -- lo mismo que rompia Remmina ("secret_service_load_collections_sync: assertion
+  -- 'paths != NULL' failed").
+  --
+  -- gnome-keyring se elige sobre kwalletd porque no arrastra Qt y es el que libsecret
+  -- espera por defecto. Requiere el paquete 'gnome-keyring'; si no esta instalado, el
+  -- comando falla en silencio y todo sigue como antes (degradado, no roto).
+  --
+  -- El daemon se queda en primer plano con --foreground=false: exec_cmd lanza el
+  -- comando y se desentiende, pero gnome-keyring reemplaza su propio proceso al
+  -- desbloquear, asi que --daemonize es lo que evita que Hyprland lo considere salido.
+  hl.exec_cmd("gnome-keyring-daemon --start --components=secrets --daemonize")
 end)
 
 -------------------------------
