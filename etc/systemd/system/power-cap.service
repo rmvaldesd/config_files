@@ -1,0 +1,13 @@
+[Unit]
+Description=Cap the sustained CPU package power (PL1) to what the chassis can cool
+# Listed in WantedBy=suspend.target with After=suspend.target: the unit runs on
+# the way OUT of suspend, in case the firmware reset the limit while asleep.
+After=suspend.target
+ConditionPathExists=/etc/default/power-cap
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/power-cap
+
+[Install]
+WantedBy=multi-user.target suspend.target

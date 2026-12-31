@@ -62,6 +62,10 @@ epp() {
 
 mips() { 7z b "$1" "-mmt$2" | awk '/^Tot:/ { print $4 }'; }
 
+# Progress on one line that is overwritten, so the wait is not silent. It goes
+# to stderr and only to a terminal, so redirected output stays a clean table.
+step() { if [ -t 2 ]; then printf '\r\033[K%s' "$1" >&2; fi; }
+
 original=$(powerprofilesctl get)
 trap 'powerprofilesctl set "$original"; echo "Profile restored: $original"' EXIT
 
@@ -70,14 +74,18 @@ echo "Kernel:   $(uname -r)"
 echo "Charger:  $(grep -qs '^1$' /sys/class/power_supply/A*/online && echo connected || echo "not connected")"
 echo "thermald: $(systemctl is-active thermald 2>/dev/null || true)"
 echo "Load now: $(cut -d' ' -f1-3 /proc/loadavg)"
+echo "Each row takes about $(((COOLDOWN + 15 + PASSES * 10 + 50) / 60 + 1)) minutes; $((ROUNDS * ${#profiles[@]})) rows in total."
 echo
 printf '%-12s %5s  %8s %8s %8s %6s  %10s %8s %10s  %10s\n' \
     profile round idle_C idle_MHz fan_rpm epp all_MIPS end_C throt_ms one_MIPS
 
 for round in $(seq 1 "$ROUNDS"); do
     for p in "${profiles[@]}"; do
+        tag="[$p, round $round of $ROUNDS]"
         powerprofilesctl set "$p"
+        step "$tag settling for ${COOLDOWN}s..."
         sleep "$COOLDOWN"
+        step "$tag measuring idle (15s)..."
 
         # Idle: average of five samples.
         t_sum=0; f_sum=0
@@ -88,13 +96,16 @@ for round in $(seq 1 "$ROUNDS"); do
         done
         idle_c=$((t_sum / 5)); idle_mhz=$((f_sum / 5)); idle_fan=$(fan)
 
+        step "$tag all-core load (about $((PASSES * 10))s)..."
         before=$(throttled)
         all=$(mips "$PASSES" "$(nproc)")
         end_c=$(temp)
         throt=$(($(throttled) - before))
 
+        step "$tag single-thread test (about 50s)..."
         sleep 15
         one=$(mips 1 1)
+        step ""
 
         printf '%-12s %5s  %8s %8s %8s %6s  %10s %8s %10s  %10s\n' \
             "$p" "$round" "$idle_c" "$idle_mhz" "$idle_fan" "$(epp | cut -c1-6)" \

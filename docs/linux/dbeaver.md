@@ -14,7 +14,7 @@ las que es fácil caer si algún día algo se ve mal.
 
 DBeaver 26.1.3 (SWT 3.134 / GTK3) **funciona en Wayland nativo sin ninguna
 variable de entorno ni regla de ventana**. No hay nada que configurar: el
-paquete `dbeaver` y `jre21-openjdk` de la sección 5 alcanzan.
+paquete `dbeaver` y `jre25-openjdk` de la sección 5 alcanzan.
 
 Este documento existe para dejar constancia de *por qué* no hay configuración,
 porque la receta que circula por internet (forzar XWayland) acá empeora las
@@ -49,9 +49,12 @@ viejo de las barras de scroll de GTK+ en Eclipse.
 
 ## La versión de Java
 
-El paquete pide `java-runtime>=21`. Se instala **`jre21-openjdk`** y no el
-`jre-openjdk` suelto (que hoy es la 26) porque las builds oficiales de DBeaver
-embeben un JRE 21: es la versión contra la que upstream lo prueba.
+DBeaver 26.3 needs **Java 25 or newer**: its `dbeaver.ini` sets
+`-Dosgi.requiredJavaVersion=25`, and with an older runtime it stops at an
+"Incompatible JVM" dialog. The Arch package still declares only
+`java-runtime>=21`, so pacman does not catch the mismatch. Install
+**`jre25-openjdk`** (the LTS) rather than the rolling `jre-openjdk`, and make it
+the default with `sudo archlinux-java set java-25-openjdk`.
 
 ```bash
 archlinux-java status     # ver cuál está activa

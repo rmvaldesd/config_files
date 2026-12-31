@@ -1,0 +1,54 @@
+#!/bin/sh
+# Cap the sustained package power (PL1) at what this chassis can cool.
+#
+# The firmware of thin laptops allows more sustained power than the heatsink
+# removes, so long builds sit at 100 C and lose their time to thermal
+# throttling. Measured on the ThinkPad T14 Gen 5 (Core Ultra 7 165U,
+# 2026-12-30, scripts/bench-power-caps.sh, 90 s all-core load):
+#
+#   limit   real draw   speed (MIPS)   end temp   throttled
+#   28 W    25.6 W      33.4k          89 C       210 s     <- firmware default
+#   22 W    22.2 W      37.3k          98 C        93 s
+#   20 W    20.2 W      38.1k          93 C        34 s
+#   18 W    18.4 W      32.0k          82 C        17 s
+#
+# 20 W was the fastest and cut the throttling by 84%: above it the CPU spends
+# the extra watts fighting its own heat.
+#
+# The watts are per machine, so they live outside the repo in
+# /etc/default/power-cap (PL1_WATTS=20), written by scripts/apply-power-cap.sh.
+# Without that file this script does nothing.
+#
+# The limit exists twice, through MSRs and through MMIO, and the CPU obeys the
+# lower one. The firmware rewrites the MMIO copy when the platform profile
+# changes, so only the MSR copy is set here: it survives profile changes, and
+# power-cap.service writes it again at boot and after resume. The burst limit
+# (PL2) is left alone, so short spikes stay as fast as before.
+#
+#   power-cap           apply PL1_WATTS
+#   power-cap restore   write back the limit found at the first run of this boot
+set -eu
+
+limit=/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw
+saved=/run/power-cap.original
+
+[ -w "$limit" ] || { echo "power-cap: cannot write $limit (not root, or no RAPL)."; exit 1; }
+
+if [ "${1:-}" = restore ]; then
+    [ -r "$saved" ] || { echo "power-cap: nothing saved; a reboot restores the firmware limit."; exit 0; }
+    cat "$saved" > "$limit"
+    echo "power-cap: restored $(($(cat "$limit") / 1000000)) W."
+    exit 0
+fi
+
+PL1_WATTS=
+[ -r /etc/default/power-cap ] && . /etc/default/power-cap
+[ -n "$PL1_WATTS" ] || { echo "power-cap: PL1_WATTS is not set; nothing to do."; exit 0; }
+case "$PL1_WATTS" in
+*[!0-9]*) echo "power-cap: PL1_WATTS must be whole watts, got '$PL1_WATTS'."; exit 1 ;;
+esac
+[ "$PL1_WATTS" -ge 10 ] || { echo "power-cap: refusing a cap under 10 W."; exit 1; }
+
+[ -e "$saved" ] || cat "$limit" > "$saved"
+echo "$((PL1_WATTS * 1000000))" > "$limit"
+echo "power-cap: sustained limit set to $(($(cat "$limit") / 1000000)) W."

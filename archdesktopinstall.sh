@@ -261,7 +261,7 @@ paquetes_utilidades=(
     gimp              # Editor de imágenes. NO se asocia a los tipos de imagen a propósito: esos abren con imv, que es el visor; solo .xcf (image/x-xcf) abre directo en GIMP, porque ningún visor lo lee. Para el resto, GIMP queda en el menú "Abrir con" de Thunar.
     obsidian          # Base de conocimiento sobre archivos Markdown locales.
     dbeaver           # Cliente SQL universal (Eclipse/SWT sobre GTK3). Corre en Wayland NATIVO sin tocar nada: no le pongas GDK_BACKEND=x11, que a escala 2x lo dejaría borroso. Ver docs/linux/dbeaver.md.
-    jre21-openjdk     # Runtime de Java para dbeaver, que pide java-runtime>=21. Se fija el 21 (LTS) en vez del jre-openjdk suelto porque es la versión que DBeaver embebe en sus builds oficiales, o sea contra la que upstream realmente lo prueba. Es JRE y no JDK: sólo hace falta ejecutar, no compilar.
+    jre25-openjdk     # Java runtime for dbeaver. DBeaver 26.3 refuses to start below Java 25 (osgi.requiredJavaVersion=25 in its dbeaver.ini), although the package still declares java-runtime>=21. The LTS is pinned, not the rolling jre-openjdk, to stay close to what upstream tests. JRE, not JDK: it only has to run, not compile.
     brightnessctl     # Utilidad para controlar el brillo de la pantalla (ideal para laptops con teclas multimedia).
     power-profiles-daemon # Expone los perfiles performance/balanced/power-saver y los aplica al platform_profile ACPI y al EPP del intel_pstate. Waybar lo muestra con el módulo 'power-profiles-daemon'. NO instalar junto con tlp: se pisan entre sí.
     python-gobject    # Dependencia OPCIONAL de power-profiles-daemon pero obligatoria acá: sin ella 'powerprofilesctl' no arranca (ModuleNotFoundError: gi.repository) y power-profile-sync no puede cambiar el perfil.
@@ -1002,6 +1002,14 @@ else
     echo "         Retry later with: bash ~/config_files/scripts/apply-earlyoom.sh"
 fi
 
+# systemd 263 fails three TPM units on every boot when the initramfs is the
+# BusyBox one (hooks "base udev"), as it is here. The cause and the way back are
+# in scripts/fix-tpm-nvpcr-units.sh.
+if grep -qE '^HOOKS=.*[( ]udev[ )]' /etc/mkinitcpio.conf; then
+    bash "$HOME/config_files/scripts/fix-tpm-nvpcr-units.sh" apply ||
+        echo "WARNING: could not mask the failing TPM units; they only add noise at boot."
+fi
+
 # --- UKI -----------------------------------------------------------------------
 # One rebuild for both cmdline changes above (the iGPU pin and zswap).
 #
@@ -1226,6 +1234,12 @@ exit 0
 #
 # To change the default for every machine, edit AC_PROFILE / BATTERY_PROFILE in
 # bin_configs/power-profile-sync and run section 10 again.
+#
+# Sustained power cap (not applied by this script, the value is per machine):
+# if long builds sit at 100 C, the firmware allows more sustained power than
+# the cooling removes. Measure, then keep the fastest cap:
+#   sudo bash ~/config_files/scripts/bench-power-caps.sh
+#   bash ~/config_files/scripts/apply-power-cap.sh apply 20   # T14 Gen 5 value
 #
 # ------------------------------------------------------------------------------
 # 9. DRIVER DE LA iGPU: i915 vs xe (configurado en la sección 15)
