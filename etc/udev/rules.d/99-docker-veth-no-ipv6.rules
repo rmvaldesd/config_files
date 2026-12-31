@@ -1,0 +1,22 @@
+# Stop Docker's ephemeral veth interfaces from getting an IPv6 link-local address.
+#
+# Chrome on Linux does not learn about network changes from NetworkManager: it listens
+# to the kernel directly over netlink (AddressTrackerLinux). Every address added to or
+# removed from ANY interface counts as "the network changed", and Chrome then aborts
+# the in-flight requests with ERR_NETWORK_CHANGED.
+#
+# Each container start creates a host-side veth that auto-assigns itself fe80::/64, and
+# each container stop removes it. With testcontainers that is one address add plus one
+# address delete every couple of seconds (diagnosed 2026-11-27: ~11.9k veth kernel
+# events in two hours).
+#
+# Marking the veths as unmanaged in NetworkManager does not help, because the events
+# Chrome reacts to come from the kernel, not from NetworkManager.
+#
+# With IPv6 disabled on the host end, the veth never gets an address, so there is no
+# address event at all. Containers are unaffected: the bridge works at layer 2 and the
+# container end lives in its own network namespace with its own sysctls.
+#
+# The rule runs on "add", while the interface is still DOWN; the address would only be
+# assigned when Docker brings it UP a moment later.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="veth*", RUN+="/bin/sh -c 'echo 1 > /proc/sys/net/ipv6/conf/%k/disable_ipv6'"
