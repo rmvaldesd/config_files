@@ -316,6 +316,8 @@ application/xhtml+xml=firefox.desktop
 application/x-extension-xhtml=firefox.desktop
 application/x-extension-xht=firefox.desktop
 x-scheme-handler/postman=Postman.desktop
+x-scheme-handler/slack=slack.desktop
+x-scheme-handler/web+msteams=teams-for-linux.desktop
 
 [Added Associations]
 x-scheme-handler/mailto=userapp-Thunderbird-82AZS3.desktop;
@@ -334,3 +336,4 @@ application/x-extension-xhtml=firefox.desktop;
 application/x-extension-xht=firefox.desktop;
 application/pdf=org.gnome.Evince.desktop;com.github.xournalpp.xournalpp.desktop;org.pwmt.zathura-pdf-poppler.desktop;
 application/json=dev.zed.Zed.desktop;
+x-scheme-handler/web+msteams=teams-for-linux.desktop;

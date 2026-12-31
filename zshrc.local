@@ -16,6 +16,12 @@
 # en cada arranque de shell, y dejaria el PATH roto el dia que Go no este.
 # GOPATH ya apunta a ~/go, que es el default.
 export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
+# Archivos de trabajo de 'go build' y 'go test' en disco y no en /tmp, que es
+# un tmpfs (RAM) con cuota por usuario: varias compilaciones a la vez lo
+# llenaban ("disk quota exceeded"). Go falla si la ruta no existe, por eso el
+# mkdir. Los restos de una compilacion abortada quedan aca: se pueden borrar.
+export GOTMPDIR="$HOME/.cache/go-tmp"
+[ -d "$GOTMPDIR" ] || mkdir -p "$GOTMPDIR"
 # Force Firefox to run natively on Wayland instead of XWayland to enable
 # optimal VA-API hardware video acceleration
 export MOZ_ENABLE_WAYLAND=1
@@ -30,6 +36,7 @@ export MOZ_ENABLE_WAYLAND=1
 # La variante --dangerously-skip-permissions (sin 'allow-') arranca directo en
 # ese modo, sin preguntar nada desde el primer comando.
 alias yolo='claude --allow-dangerously-skip-permissions'
+alias claude='claude --allow-dangerously-skip-permissions'
 
 # ---------------------------------------------------------------------------
 # fzf
