@@ -1240,6 +1240,10 @@ exit 0
 # the cooling removes. Measure, then keep the fastest cap:
 #   sudo bash ~/config_files/scripts/bench-power-caps.sh
 #   bash ~/config_files/scripts/apply-power-cap.sh apply 20   # T14 Gen 5 value
+# With a cap in place, 'performance' on AC is worth it: the firmware lets the
+# fan spin faster in that profile (about 4300 against 3770 rpm on the T14) and
+# the cap keeps out the extra watts that made it run hot. Same override file:
+#   echo 'AC_PROFILE=performance' | sudo tee /etc/default/power-profile-sync
 #
 # ------------------------------------------------------------------------------
 # 9. DRIVER DE LA iGPU: i915 vs xe (configurado en la sección 15)
