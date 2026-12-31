@@ -8,6 +8,8 @@ return {
         component_separators = { left = '', right = '' },
         section_separators = { left = '', right = '' },
         globalstatus = true,
+        -- gitlab.nvim draws its own winbar in the discussion tree; let it show.
+        disabled_filetypes = { statusline = { "gitlab" } },
       },
       sections = {
         lualine_a = { 'mode' },

@@ -13,8 +13,9 @@ the code-navigation cheatsheet, or press `<leader>?` for a live key menu.
 - [5. Debug a Django app](#5-debug-a-django-app)
 - [6. Debug keymap reference](#6-debug-keymap-reference)
 - [7. Code navigation reference](#7-code-navigation-reference)
-- [8. Discovering keys / getting help](#8-discovering-keys--getting-help)
-- [9. Troubleshooting](#9-troubleshooting)
+- [8. GitLab merge requests (gitlab.nvim)](#8-gitlab-merge-requests-gitlabnvim)
+- [9. Discovering keys / getting help](#9-discovering-keys--getting-help)
+- [10. Troubleshooting](#10-troubleshooting)
 
 ---
 
@@ -264,7 +265,45 @@ Chain them to tunnel through files and return.
 
 ---
 
-## 8. Discovering keys / getting help
+## 8. GitLab merge requests (gitlab.nvim)
+
+Review, comment on, approve, and merge GitLab MRs without leaving Neovim.
+Config: [`lua/plugins/gitlab.lua`](lua/plugins/gitlab.lua) · docs: `:help gitlab.nvim`.
+
+**Auth** — reuses the token stored by the `glab` CLI
+(`~/.config/glab-cli/config.yml`), so there is no second copy of the secret.
+If `glab` has no token it falls back to `GITLAB_TOKEN` / a `.gitlab.nvim` file
+in the project root. Check with `:checkhealth gitlab`.
+
+**Typical flow:** open Neovim in a repo, press **`glc`** to pick an open MR
+(this checks out its branch and opens the diff view), or **`glS`** to review
+the MR of the branch you are already on. Comments/suggestions are drafted in
+the diff view (`c` comment, `s` suggestion) and published with **`glP`** — or
+toggle draft mode off with **`glD`** to post immediately.
+
+| Key | Action |
+|-----|--------|
+| `glc` | Choose an MR to review (checkout + diff view) |
+| `glS` | Start review for the current branch |
+| `gls` | Show / edit the MR title and description |
+| `glC` | Create an MR for the current branch |
+| `glp` | Show pipeline status (in popup: `ZZ` retry, `ZA` job log) |
+| `gld` | Toggle the discussions panel |
+| `gln` | Add a note (MR-level comment) |
+| `glA` / `glR` | Approve / revoke approval |
+| `glM` / `glm` | Merge / set auto-merge when pipeline passes |
+| `glrr` / `glrs` / `glrf` | Rebase on server / skip CI / force |
+| `gl<C-R>` | Reload the MR from GitLab |
+| `glD` / `glP` | Toggle draft mode / publish all drafts |
+| `glu` / `glo` | Copy MR URL / open MR in browser |
+| `g?` | Help popup with the keys of the focused plugin window |
+
+Inside the discussions tree: `r` reply, `e` edit, `dd` delete, `-` resolve,
+`o` jump to file, `a` jump to the comment in the diff, `<C-R>` refresh.
+
+---
+
+## 9. Discovering keys / getting help
 
 You never need to memorize keys — three ways to look them up:
 
@@ -277,10 +316,12 @@ You never need to memorize keys — three ways to look them up:
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
+| GitLab: "Missing authentication token" | `glab auth status` should show a token for gitlab.com; `:checkhealth gitlab`. Or export `GITLAB_TOKEN`. |
+| GitLab: Go server build fails | Needs Go ≥ 1.25.1 on `PATH` (`go version`); check `:checkhealth gitlab`. |
 | Go: LSP/`gopls` not working | Ensure `~/go/bin` on `PATH`; check `:LspInfo` / `:checkhealth vim.lsp`. |
 | Go: "connection refused" on attach | The `dlv` headless server isn't running / wrong port. Start `godbg ./cmd/...` first (port 2345). |
 | Python/Django: breakpoints never hit | `debugpy` not in the active venv, **or** you didn't use `--noreload` (use the "Django: runserver" config, don't start runserver manually). |
